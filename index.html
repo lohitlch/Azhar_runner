@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>The Rizz Space</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #1a1a2e;
+            font-family: 'Press Start 2P', cursive;
+            overflow: hidden;
+            touch-action: none; /* Critical for mobile game controls */
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100vh;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .hud {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #fff;
+            text-shadow: 2px 2px #e94560;
+            font-size: 16px;
+            z-index: 10;
+        }
+
+        .menu-box {
+            background: rgba(22, 33, 62, 0.95);
+            border: 4px solid #e94560;
+            padding: 30px;
+            text-align: center;
+            color: white;
+            border-radius: 10px;
+            pointer-events: auto;
+            max-width: 80%;
+            box-shadow: 0 0 20px rgba(233, 69, 96, 0.5);
+        }
+
+        h1 { font-size: 24px; color: #e94560; margin-bottom: 10px; }
+        p { font-size: 12px; line-height: 1.5; color: #ccc; margin-bottom: 20px; }
+        
+        button {
+            background: #e94560;
+            color: white;
+            border: none;
+            padding: 15px 25px;
+            font-family: inherit;
+            font-size: 14px;
+            cursor: pointer;
+            transition: 0.2s;
+            text-transform: uppercase;
+        }
+        button:active { transform: scale(0.95); }
+
+        /* Mobile Split Controls Overlay */
+        #touch-controls {
+            display: none;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 5;
+            pointer-events: auto;
+        }
+        
+        .touch-half {
+            width: 50%;
+            height: 100%;
+            float: left;
+        }
+
+        /* Visual feedback for touch zones (optional/debug) */
+        /* #left-zone { background: rgba(0,255,0,0.1); } */
+        /* #right-zone { background: rgba(0,0,255,0.1); } */
+
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui-layer">
+        <div class="hud">
+            SCORE: <span id="score">0</span><br>
+            LVL: <span id="level">1</span>
+        </div>
+
+        <div id="start-screen" class="menu-box">
+            <h1>AZHAR IN SPACE</h1>
+            <p>Don't touch the fractals!</p>
+            <p style="color: #e94560;">
+                LEFT TAP / SPACE = FLY UP<br>
+                RIGHT TAP / ENTER = SHOOT
+            </p>
+            <button onclick="game.start()">LAUNCH</button>
+        </div>
+
+        <div id="game-over-screen" class="menu-box" style="display: none;">
+            <h1>CRASHED!</h1>
+            <p>Final Score: <span id="final-score">0</span></p>
+            <button onclick="game.reset()">RETRY</button>
+        </div>
+    </div>
+
+    <!-- Invisible Touch Layers -->
+    <div id="touch-controls">
+        <div id="left-zone" class="touch-half"></div>
+        <div id="right-zone" class="touch-half"></div>
+    </div>
+
+    <script>
+        /** * --- CONFIGURATION ---
+         * 1. Add your friend's face image named 'face.png' in the same folder.
+         * 2. Change PLAYER_SRC below to './face.png'
+         */
+        const PLAYER_SRC = './face.png'; 
+        const STATUE_SRC = './statue.png'; 
+
+        // --- ENGINE SETUP ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Assets
+        const imgPlayer = new Image();
+        if(PLAYER_SRC) imgPlayer.src = PLAYER_SRC;
+        const imgStatue = new Image();
+        if(STATUE_SRC) imgStatue.src = STATUE_SRC;
+
+        // --- GAME CLASSES ---
+
+        class Player {
+            constructor() {
+                this.size = 60;
+                this.x = canvas.width * 0.2;
+                this.y = canvas.height / 2;
+                this.velocity = 0;
+                this.gravity = 0.25;
+                this.lift = -5.5; 
+                this.rotation = 0;
+                this.drag = 0.98;
+            }
+
+            flap() {
+                this.velocity = this.lift;
+            }
+
+            update() {
+                this.velocity += this.gravity;
+                this.velocity *= this.drag;
+                this.y += this.velocity;
+
+                // Rotation based on velocity (tilts up/down)
+                this.rotation = Math.min(Math.PI / 4, Math.max(-Math.PI / 4, (this.velocity * 0.1)));
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.rotation);
+
+                if (PLAYER_SRC && imgPlayer.complete) {
+                    ctx.beginPath();
+                    ctx.arc(0, 0, this.size/2, 0, Math.PI*2);
+                    ctx.clip();
+                    ctx.drawImage(imgPlayer, -this.size/2, -this.size/2, this.size, this.size);
+                } else {
+                    // Fallback Emoji Face
+                    ctx.font = `${this.size}px Arial`;
+                    ctx.textAlign = "center";
+                    ctx.textBaseline = "middle";
+                    ctx.fillText("😎", 0, 0);
+                }
+                ctx.restore();
+            }
+        }
+
+        class Terrain {
+            constructor() {
+                this.color = "#16213e";
+                this.step = 20; // Resolution of the fractal line
+                this.topPoints = [];
+                this.bottomPoints = [];
+                this.gap = 300; // Initial vertical space
+                this.waveOffset = 0;
+                
+                // Initialize flat terrain offscreen
+                for(let x = 0; x <= canvas.width + this.step; x += this.step) {
+                    this.addPoint(x, true);
+                }
+            }
+
+            addPoint(x, initial = false) {
+                // Fractal Noise Generation
+                const roughness = 20; 
+                
+                // The "Cave" moves in a sine wave pattern
+                this.waveOffset += 0.05;
+                const waveY = Math.sin(this.waveOffset) * (canvas.height * 0.25);
+                const centerY = (canvas.height / 2) + waveY;
+
+                const rTop = Math.random() * roughness;
+                const rBot = Math.random() * roughness;
+
+                let currentGap = this.gap;
+                if(initial) currentGap = 400; // Easier start
+
+                this.topPoints.push({x: x, y: centerY - (currentGap/2) + rTop});
+                this.bottomPoints.push({x: x, y: centerY + (currentGap/2) - rBot});
+            }
+
+            update(speed, difficulty) {
+                // Shrink the gap as difficulty increases
+                this.gap = Math.max(140, 300 - (difficulty * 30));
+
+                // Move points left
+                this.topPoints.forEach(p => p.x -= speed);
+                this.bottomPoints.forEach(p => p.x -= speed);
+
+                // Remove off-screen points to keep memory low
+                if (this.topPoints.length > 0 && this.topPoints[0].x < -this.step) {
+                    this.topPoints.shift();
+                    this.bottomPoints.shift();
+                    
+                    // Add new point at the end
+                    const lastX = this.topPoints[this.topPoints.length - 1].x;
+                    this.addPoint(lastX + this.step);
+                }
+            }
+
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.strokeStyle = "#e94560"; // Neon glow
+                ctx.lineWidth = 3;
+
+                // Draw Top Ceiling
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                this.topPoints.forEach(p => ctx.lineTo(p.x, p.y));
+                ctx.lineTo(canvas.width, 0);
+                ctx.fill();
+                ctx.stroke();
+
+                // Draw Bottom Floor
+                ctx.beginPath();
+                ctx.moveTo(0, canvas.height);
+                this.bottomPoints.forEach(p => ctx.lineTo(p.x, p.y));
+                ctx.lineTo(canvas.width, canvas.height);
+                ctx.fill();
+                ctx.stroke();
+            }
+
+            checkCollision(player) {
+                // Optimize: Only check points near the player's X coordinate
+                const pTop = this.topPoints.find(p => Math.abs(p.x - player.x) < this.step);
+                const pBot = this.bottomPoints.find(p => Math.abs(p.x - player.x) < this.step);
+
+                if (pTop && (player.y - player.size/2) < pTop.y) return true;
+                if (pBot && (player.y + player.size/2) > pBot.y) return true;
+                return false;
+            }
+        }
+
+        class Projectile {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.speed = 12;
+                this.active = true;
+            }
+            update() {
+                this.x += this.speed;
+                if(this.x > canvas.width) this.active = false;
+            }
+            draw() {
+                ctx.font = "20px Arial";
+                ctx.fillText("😘", this.x, this.y);
+            }
+        }
+
+        class Statue {
+            constructor() {
+                this.x = canvas.width;
+                this.y = Math.random() * (canvas.height - 200) + 100;
+                this.size = 50;
+                this.active = true;
+                this.floatOffset = Math.random() * 10;
+            }
+            update(speed) {
+                this.x -= speed;
+                if(this.x < -50) this.active = false;
+                // Floating animation
+                this.y += Math.sin(Date.now() * 0.005 + this.floatOffset) * 0.5;
+            }
+            draw() {
+                if (STATUE_SRC && imgStatue.complete) {
+                    ctx.drawImage(imgStatue, this.x, this.y - 25, this.size, this.size * 1.5);
+                } else {
+                    ctx.font = "40px Arial";
+                    ctx.fillText("🗿", this.x, this.y);
+                }
+            }
+        }
+
+        class Particle {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.vx = (Math.random() - 0.5) * 10;
+                this.vy = (Math.random() - 0.5) * 10;
+                this.life = 1.0;
+                this.color = `hsl(${Math.random()*60 + 320}, 100%, 60%)`;
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.life -= 0.03;
+            }
+            draw() {
+                ctx.globalAlpha = this.life;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 4, 0, Math.PI*2);
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        // --- MAIN GAME CONTROLLER ---
+
+        class Game {
+            constructor() {
+                this.running = false;
+                this.player = null;
+                this.terrain = null;
+                this.projectiles = [];
+                this.statues = [];
+                this.particles = [];
+                this.score = 0;
+                this.frameCount = 0;
+                this.speed = 4;
+                this.difficulty = 0;
+            }
+
+            start() {
+                this.player = new Player();
+                this.terrain = new Terrain();
+                this.projectiles = [];
+                this.statues = [];
+                this.particles = [];
+                this.score = 0;
+                this.frameCount = 0;
+                this.speed = 4;
+                this.difficulty = 0;
+                this.running = true;
+
+                // UI State
+                document.getElementById('start-screen').style.display = 'none';
+                document.getElementById('game-over-screen').style.display = 'none';
+                document.getElementById('touch-controls').style.display = 'block';
+                document.getElementById('score').innerText = '0';
+                document.getElementById('level').innerText = '1';
+                
+                this.loop();
+            }
+
+            handleInput(action) {
+                if (!this.running) return;
+                if (action === 'jump') this.player.flap();
+                if (action === 'shoot') this.projectiles.push(new Projectile(this.player.x, this.player.y));
+            }
+
+            update() {
+                // Difficulty Scaling
+                if(this.frameCount % 500 === 0 && this.difficulty < 6) {
+                    this.speed += 0.5;
+                    this.difficulty++;
+                    document.getElementById('level').innerText = this.difficulty + 1;
+                }
+
+                this.player.update();
+                this.terrain.update(this.speed, this.difficulty);
+
+                // Spawn Statues inside the safe zone
+                if (this.frameCount % (150 - (this.difficulty * 10)) === 0) {
+                    this.statues.push(new Statue());
+                }
+
+                // Collision: Player vs Fractals/Walls
+                if (this.terrain.checkCollision(this.player) || this.player.y > canvas.height || this.player.y < 0) {
+                    this.gameOver();
+                }
+
+                // Projectiles
+                this.projectiles.forEach((p, i) => {
+                    p.update();
+                    if(!p.active) this.projectiles.splice(i, 1);
+                });
+
+                // Statues
+                this.statues.forEach((s, i) => {
+                    s.update(this.speed);
+                    if(!s.active) {
+                        this.statues.splice(i, 1);
+                        return;
+                    }
+
+                    // Check: Player crashes into Statue
+                    const dx = this.player.x - s.x;
+                    const dy = this.player.y - s.y;
+                    const dist = Math.sqrt(dx*dx + dy*dy);
+                    if(dist < 40) this.gameOver();
+
+                    // Check: Projectile hits Statue
+                    this.projectiles.forEach(p => {
+                        if(p.active) {
+                            const pdx = p.x - s.x;
+                            const pdy = p.y - s.y;
+                            if(Math.sqrt(pdx*pdx + pdy*pdy) < 40) {
+                                s.active = false;
+                                p.active = false;
+                                this.score += 100;
+                                document.getElementById('score').innerText = this.score;
+                                
+                                // Boom
+                                for(let k=0; k<8; k++) this.particles.push(new Particle(s.x, s.y));
+                            }
+                        }
+                    });
+                });
+
+                // Particles
+                this.particles.forEach((p, i) => {
+                    p.update();
+                    if(p.life <= 0) this.particles.splice(i, 1);
+                });
+
+                this.frameCount++;
+                if(this.frameCount % 10 === 0) this.score++; // Survival score
+                document.getElementById('score').innerText = this.score;
+            }
+
+            draw() {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                this.terrain.draw();
+                this.statues.forEach(s => s.draw());
+                this.projectiles.forEach(p => p.draw());
+                this.player.draw();
+                this.particles.forEach(p => p.draw());
+            }
+
+            loop() {
+                if (!this.running) return;
+                this.update();
+                this.draw();
+                requestAnimationFrame(() => this.loop());
+            }
+
+            gameOver() {
+                this.running = false;
+                document.getElementById('game-over-screen').style.display = 'block';
+                document.getElementById('touch-controls').style.display = 'none';
+                document.getElementById('final-score').innerText = this.score;
+            }
+
+            reset() {
+                this.start();
+            }
+        }
+
+        const game = new Game();
+
+        // --- INPUTS ---
+
+        // Keyboard
+        window.addEventListener('keydown', e => {
+            if (e.code === 'Space') game.handleInput('jump');
+            if (e.code === 'Enter') game.handleInput('shoot');
+        });
+
+        // Touch (Split Screen)
+        const leftZone = document.getElementById('left-zone');
+        const rightZone = document.getElementById('right-zone');
+
+        // Prevent defaults to stop scrolling/zooming on double taps
+        const handleTouch = (zone, action, e) => {
+            if(e.cancelable) e.preventDefault();
+            game.handleInput(action);
+        };
+
+        leftZone.addEventListener('touchstart', (e) => handleTouch(leftZone, 'jump', e), {passive: false});
+        rightZone.addEventListener('touchstart', (e) => handleTouch(rightZone, 'shoot', e), {passive: false});
+
+        // Mouse Click fallback for PC debugging
+        leftZone.addEventListener('mousedown', () => game.handleInput('jump'));
+        rightZone.addEventListener('mousedown', () => game.handleInput('shoot'));
+
+    </script>
+</body>
+</html>
